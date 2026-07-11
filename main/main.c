@@ -194,7 +194,14 @@ static esp_err_t ble_mesh_nvs_restore(nvs_handle_t handle, const char *key, void
 
 static void mesh_info_store(void)
 {
-    ble_mesh_nvs_store(NVS_HANDLE, NVS_MESH_INFO_KEY, &app_state, sizeof(app_state));
+    esp_err_t err = ble_mesh_nvs_store(NVS_HANDLE, NVS_MESH_INFO_KEY,
+                                       &app_state, sizeof(app_state));
+    if (err == ESP_OK) {
+        err = nvs_commit(NVS_HANDLE);
+    }
+    if (err != ESP_OK) {
+        ESP_LOGE(TAG, "Failed to store mesh state in NVS (err %d)", err);
+    }
 }
 
 static void mesh_info_restore(void)
@@ -224,6 +231,7 @@ static void prov_complete(uint16_t net_idx, uint16_t addr, uint8_t flags, uint32
     
     board_led_operation(GPIO_NUM_2, LED_OFF);
     app_state.net_idx = net_idx;
+    mesh_info_store();
 }
 
 static void ble_mesh_provisioning_cb(esp_ble_mesh_prov_cb_event_t event,
@@ -414,6 +422,19 @@ static esp_err_t ble_mesh_init(void)
     ESP_LOGI(TAG, "BLE Mesh Node initialized");
     board_led_operation(GPIO_NUM_2, LED_OFF);
     return ESP_OK;
+}
+
+static esp_err_t ble_mesh_storage_init(void)
+{
+    /*
+     * Keep the mesh stack's keys separate from Wi-Fi, MQTT and lamp data.
+     * CONFIG_BLE_MESH_SPECIFIC_PARTITION directs the stack to this partition.
+     */
+    esp_err_t err = nvs_flash_init_partition("ble_mesh");
+    if (err != ESP_OK) {
+        ESP_LOGE(TAG, "Failed to initialize BLE Mesh NVS partition (err %d)", err);
+    }
+    return err;
 }
 
 /* --- BLE Mesh Client Send Functions --- */
@@ -773,6 +794,12 @@ void app_main(void)
         err = nvs_flash_init();
     }
     ESP_ERROR_CHECK(err);
+
+    err = ble_mesh_storage_init();
+    if (err) {
+        ESP_LOGE(TAG, "BLE Mesh storage initialization failed (err %d)", err);
+        return;
+    }
 
     // Initialize the lamp storage system from NVS
     lamp_nvs_init();
